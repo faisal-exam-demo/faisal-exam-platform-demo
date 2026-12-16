@@ -1,0 +1,12 @@
+{
+  "name": "faisal-exam-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "منصة امتحانات الفيزياء — مستر يوسف فيصل (نسخة أولى)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "seed": "node seed.js"
+  },
+  "engines": { "node": ">=18" }
+}

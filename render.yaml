@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: faisal-exam-demo
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: "echo no build step"
+    startCommand: "node server.js"
+    envVars:
+      - key: NODE_VERSION
+        value: 22.24.0
