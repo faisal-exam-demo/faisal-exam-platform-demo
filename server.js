@@ -1021,6 +1021,8 @@ Object.assign(handlers, {
           });
         });
       } catch (err) {
+        // أخطاء الحصة والصلاحيات لازم توصل للعميل، مش تتحول لخطأ صفحة
+        if (err instanceof HttpError) throw err;
         errors.push({ pageId: page.id, message: err.message || 'حصل خطأ' });
       }
     }
