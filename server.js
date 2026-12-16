@@ -46,6 +46,19 @@ let db = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
 db.imports = db.imports || [];
 const save = () => fs.writeFileSync(DB_PATH, JSON.stringify(db, null, 2));
 
+// سر الجلسات: أي تغيير فيه بيبطّل كل الجلسات القديمة فورًا مع أول إعادة تشغيل
+const SESSION_SECRET = String(process.env.SESSION_SECRET || '').trim();
+if (SESSION_SECRET) {
+  const sessionTag = crypto.createHash('sha256').update('sessions|' + SESSION_SECRET).digest('hex').slice(0, 16);
+  if (db.sessionTag !== sessionTag) {
+    const old = (db.sessions || []).length;
+    db.sessions = [];
+    db.sessionTag = sessionTag;
+    save();
+    console.log('SESSION_SECRET اتغير — اتبطلت ' + old + ' جلسة قديمة');
+  }
+}
+
 const nowISO = () => new Date().toISOString();
 const uid = (p) => p + '-' + crypto.randomBytes(5).toString('hex');
 const hashPw = (pw, salt) => crypto.scryptSync(pw, salt, 64).toString('hex');
@@ -306,7 +319,11 @@ function attemptResult(attempt, viewer) {
 const AI_LIMIT_PER_HOUR = Math.max(1, Number(process.env.AI_LIMIT_PER_HOUR) || 20);
 const AI_DAILY_LIMIT = Math.max(1, Number(process.env.AI_DAILY_LIMIT) || 200);
 const AI_OWNER_ONLY = process.env.AI_OWNER_ONLY === '1';
+const AI_IP_LIMIT = Math.max(1, Number(process.env.AI_IP_LIMIT) || 6);
+const AI_GLOBAL_LIMIT = Math.max(1, Number(process.env.AI_GLOBAL_LIMIT) || 60);
 const aiUsage = new Map();
+const aiIpUsage = new Map();
+let aiGlobal = [];
 let aiDaily = { day: '', count: 0 };
 
 function aiQuota(teacher) {
@@ -314,11 +331,14 @@ function aiQuota(teacher) {
   const used = (aiUsage.get(teacher.id) || []).filter((t) => t > hourAgo).length;
   const day = new Date().toISOString().slice(0, 10);
   const dailyUsed = aiDaily.day === day ? aiDaily.count : 0;
-  return { perHour: AI_LIMIT_PER_HOUR, usedThisHour: used, dailyLimit: AI_DAILY_LIMIT, usedToday: dailyUsed, ownerOnly: AI_OWNER_ONLY };
+  return {
+    perHour: AI_LIMIT_PER_HOUR, usedThisHour: used, dailyLimit: AI_DAILY_LIMIT, usedToday: dailyUsed,
+    ownerOnly: AI_OWNER_ONLY, perIp: AI_IP_LIMIT, globalPerHour: AI_GLOBAL_LIMIT,
+  };
 }
 
 /** بيستهلك صفحة واحدة من الحصة، وبيرمي 429 برسالة واضحة لو الحد اتخطى */
-function aiCharge(teacher) {
+function aiCharge(teacher, ip) {
   if (AI_OWNER_ONLY && !teacher.isOwner) {
     fail('قراءة الأسئلة بالذكاء الاصطناعي متاحة للمالك بس دلوقتي.', 403);
   }
@@ -327,6 +347,15 @@ function aiCharge(teacher) {
   const list = (aiUsage.get(teacher.id) || []).filter((t) => t > hourAgo);
   const day = new Date().toISOString().slice(0, 10);
   if (aiDaily.day !== day) aiDaily = { day, count: 0 };
+  aiGlobal = aiGlobal.filter((t) => t > hourAgo);
+  const ipKey = String(ip || 'unknown');
+  const ipList = (aiIpUsage.get(ipKey) || []).filter((t) => t > hourAgo);
+  if (ipList.length >= AI_IP_LIMIT) {
+    fail('وصلت لحد قراءة الأسئلة بالذكاء الاصطناعي من الشبكة دي (' + AI_IP_LIMIT + ' صفحة في الساعة). استنى شوية أو كمّل الأسئلة يدوي.', 429);
+  }
+  if (aiGlobal.length >= AI_GLOBAL_LIMIT) {
+    fail('خدمة الذكاء الاصطناعي مشغولة دلوقتي (وصلنا للحد العام). جرّب بعد شوية أو ضيف الأسئلة يدوي.', 429);
+  }
   if (list.length >= AI_LIMIT_PER_HOUR) {
     fail('وصلت لحد استخدام قراءة الأسئلة بالذكاء الاصطناعي (' + AI_LIMIT_PER_HOUR + ' صفحة في الساعة). استنى شوية أو كمّل الأسئلة يدوي.', 429);
   }
@@ -335,6 +364,9 @@ function aiCharge(teacher) {
   }
   list.push(now);
   aiUsage.set(teacher.id, list);
+  ipList.push(now);
+  aiIpUsage.set(ipKey, ipList);
+  aiGlobal.push(now);
   aiDaily.count += 1;
 }
 
@@ -1007,7 +1039,7 @@ Object.assign(handlers, {
     const errors = [];
     for (const page of imp.pages) {
       try {
-        aiCharge(t);
+        aiCharge(t, ctx.ip);
         const dataBase64 = fs.readFileSync(path.join(UPLOAD_DIR, page.file)).toString('base64');
         const out = await ai.extractQuestions({ dataBase64, mimeType: page.mime, width: page.width, height: page.height });
         imp.mode = out.mode;
@@ -1643,8 +1675,10 @@ const server = http.createServer(async (req, res) => {
   if (!u.pathname.startsWith('/api/')) return serveStatic(req, res, u.pathname);
 
   const cookies = parseCookies(req.headers.cookie);
+  const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
   const ctx = {
     req, res, cookies, params: {}, headers: req.headers,
+    ip: fwd || req.socket.remoteAddress || '',
     query: Object.fromEntries(u.searchParams.entries()),
     session: readSession(cookies, req.headers.authorization),
     body: {},
