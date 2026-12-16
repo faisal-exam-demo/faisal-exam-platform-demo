@@ -10,6 +10,10 @@ const iso = (msAgo = 0) => new Date(now - msAgo).toISOString();
 const uid = (p) => p + '-' + crypto.randomBytes(5).toString('hex');
 
 function hash(pw, salt) { return crypto.scryptSync(pw, salt, 64).toString('hex'); }
+
+// كلمات سر البيانات التجريبية بتيجي من متغيرات بيئة — مفيش أي باسورد مكتوب في الكود
+const TEACHER_PASSWORD = String(process.env.SEED_TEACHER_PASSWORD || '').trim() || crypto.randomBytes(12).toString('base64url');
+const STUDENT_PASSWORD = String(process.env.SEED_STUDENT_PASSWORD || '').trim() || crypto.randomBytes(9).toString('base64url');
 function account(name, phone, password, grade) {
   const salt = crypto.randomBytes(16).toString('hex');
   return { id: uid('st'), name, phone, grade, salt, passwordHash: hash(password, salt), createdAt: iso(9 * 864e5) };
@@ -100,10 +104,10 @@ const exams = [
 
 // ---------- الطلبة ----------
 const students = [
-  account('مريم أحمد', '01012345678', '123456', '1'),
-  account('عمر خالد', '01123456789', '123456', '1'),
-  account('سلمى محمود', '01234567890', '123456', '1'),
-  account('أحمد سيد', '01555667788', '123456', '2'),
+  account('مريم أحمد', '01012345678', STUDENT_PASSWORD, '1'),
+  account('عمر خالد', '01123456789', STUDENT_PASSWORD, '1'),
+  account('سلمى محمود', '01234567890', STUDENT_PASSWORD, '1'),
+  account('أحمد سيد', '01555667788', STUDENT_PASSWORD, '2'),
 ];
 
 // ---------- محاولات جاهزة (عشان لوحة الشرف ولوحة المدرس) ----------
@@ -144,7 +148,7 @@ const teacher = {
   name: 'مستر يوسف فيصل',
   phone: '01148513882',
   salt: teacherSalt,
-  passwordHash: hash('faisal2026', teacherSalt),
+  passwordHash: hash(TEACHER_PASSWORD, teacherSalt),
 };
 
 const notifications = [
@@ -172,3 +176,8 @@ fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 fs.writeFileSync(DB_PATH, JSON.stringify(db, null, 2));
 console.log('تم بناء قاعدة البيانات:', DB_PATH);
 console.log('طلبة:', students.length, '| أسئلة:', questions.length, '| امتحانات:', exams.length, '| محاولات:', attempts.length);
+if (!process.env.SEED_TEACHER_PASSWORD || !process.env.SEED_STUDENT_PASSWORD) {
+  console.log('تنبيه: مفيش SEED_TEACHER_PASSWORD أو SEED_STUDENT_PASSWORD — اتولدت كلمات سر مؤقتة:');
+  if (!process.env.SEED_TEACHER_PASSWORD) console.log('  باسورد المدرس المؤقت:', TEACHER_PASSWORD);
+  if (!process.env.SEED_STUDENT_PASSWORD) console.log('  باسورد الطلبة المؤقت:', STUDENT_PASSWORD);
+}
